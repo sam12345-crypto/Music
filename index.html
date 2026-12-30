@@ -63,7 +63,7 @@ li select{max-width:8rem}
 <script>
 const SUPABASE_URL = 'https://supabase.co';
 const SUPABASE_ANON_KEY = 'sb_publishable_afceMZgUmYYFbq0u2xn3-w_7wRx0IuJ';
-const sb = supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 
 const $=id=>document.getElementById(id),a=new Audio();
 let songs=[],cur=null,folders=[],open='';
