@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Tugtugan</title>
+<meta name="claude:search" content="Music player app where you upload your own audio files and play them. Songs are saved in your browser, with search, shuffle, repeat and delete. Cassette-style look, with folders, labels in English.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@400;700;800&display=swap">
+<style>
+:root{--bg:#e8eefc;--card:#fff;--ink:#17204a;--mute:#55608a;--hot:#d92d6b;--sun:#ffc83d;--line:#c8d2f0;color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#10173a;--card:#1b2454;--ink:#eef1ff;--mute:#a9b3de;--hot:#ff6b9d;--line:#343f7a;color-scheme:dark}}
+:root[data-theme=dark]{--bg:#10173a;--card:#1b2454;--ink:#eef1ff;--mute:#a9b3de;--hot:#ff6b9d;--line:#343f7a;color-scheme:dark}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:'Bricolage Grotesque',system-ui,sans-serif}
+main{max-width:34rem;margin:auto;padding:1.25rem}
+h1{font-size:2.4rem;font-weight:800;margin:.2rem 0 1rem}
+.tape{background:var(--sun);color:#17204a;border-radius:1rem;padding:1rem;border:3px solid #17204a}
+#now{font-weight:700;font-size:1.15rem;overflow-wrap:anywhere;min-height:1.5em}
+.reels{display:flex;justify-content:space-around;background:#17204a;border-radius:3rem;padding:.6rem;margin:.7rem 0}
+.reel{width:3.2rem;height:3.2rem;border-radius:50%;border:.5rem dashed #fff;animation:spin 3s linear infinite paused}
+.on .reel{animation-play-state:running}
+@keyframes spin{to{transform:rotate(1turn)}}
+@media(prefers-reduced-motion:reduce){.reel{animation:none}}
+input[type=range]{width:100%;accent-color:#17204a}
+.row{display:flex;gap:.5rem;flex-wrap:wrap;justify-content:center;align-items:center}
+button,.up{font:inherit;font-weight:700;border:2px solid currentColor;background:transparent;color:inherit;border-radius:2rem;padding:.5rem .9rem;cursor:pointer}
+button[aria-pressed=true]{background:#17204a;color:#fff}
+.up{display:block;text-align:center;background:var(--hot);border-color:var(--hot);color:var(--bg);margin:1rem 0;padding:.8rem}
+.up:focus-within,button:focus-visible{outline:3px solid var(--hot);outline-offset:2px}
+.up input{position:absolute;opacity:0;width:1px}
+#q{width:100%;font:inherit;padding:.6rem .9rem;border-radius:.6rem;border:1px solid var(--line);background:var(--card);color:var(--ink)}
+ul{list-style:none;padding:0}
+li{display:flex;gap:.5rem;background:var(--card);border-radius:.6rem;margin:.4rem 0;padding:.3rem}
+li button{border:0;text-align:left}
+li .t{flex:1;min-width:0;overflow-wrap:anywhere}
+li.cur{outline:2px solid var(--hot)}
+#msg{color:var(--mute);text-align:center}
+.folders{margin:1rem 0;justify-content:flex-start}
+.folders button[aria-pressed=true]{background:var(--ink);border-color:var(--ink);color:var(--bg)}
+#fname,li select{font:inherit;padding:.4rem .6rem;border-radius:.6rem;border:1px solid var(--line);background:var(--card);color:var(--ink)}
+#fname{flex:1;min-width:0}
+li select{max-width:8rem}
+</style>
+</head>
+<body>
+<main>
+<h1>My Music</h1>
+<section class="tape" id="tape">
+<div id="now">Choose a song</div>
+<div class="reels"><div class="reel"></div><div class="reel"></div></div>
+<input type="range" id="seek" value="0" max="100" step="any" aria-label="Song position">
+<div class="row" style="justify-content:space-between"><span id="cur">0:00</span><span id="dur">0:00</span></div>
+<div class="row"><button id="prev">Previous</button><button id="play">Play</button><button id="next">Next</button><button id="shuf" aria-pressed="false">Shuffle</button><button id="rep" aria-pressed="false">Repeat</button></div>
+<label class="row">Volume <input type="range" id="vol" max="1" step=".05" value="1" style="width:9rem"></label>
+</section>
+<div class="row folders" id="folders"></div>
+<div class="row adm"><input id="fname" maxlength="40" placeholder="New folder name" aria-label="New folder name"><button id="addf">Add folder</button><button id="delf" hidden>Delete folder</button></div>
+<label class="up adm">Upload songs<input type="file" id="file" accept="audio/*" multiple></label>
+<input id="q" type="search" placeholder="Search songs" aria-label="Search songs">
+<ul id="list"></ul>
+<p id="msg" role="status"></p>
+</main>
+<script>
+const $=id=>document.getElementById(id),a=new Audio();
+let songs=[],cur=null,url=null,db=null,folders=[],open='';
+try{folders=JSON.parse(localStorage.getItem('tugtugan-folders'))||[]}catch(e){}
+const keep=()=>{try{localStorage.setItem('tugtugan-folders',JSON.stringify(folders))}catch(e){}};
+const inFolder=()=>songs.filter(s=>!open||s.folder===open);
+async function put(s){if(db&&s.id!=null)try{await op('readwrite',o=>o.put({id:s.id,name:s.name,blob:s.blob,folder:s.folder}))}catch(e){say('The move was not saved.')}}
+function drawFolders(){
+ $('folders').innerHTML='';
+ for(const f of ['',...folders]){
+  const b=document.createElement('button');
+  b.textContent=f||'All songs';b.setAttribute('aria-pressed',f===open);
+  b.onclick=()=>{open=f;$('delf').textContent='Delete folder';render();idle()};
+  $('folders').append(b);
+ }
+ $('delf').hidden=!open;
+}
+const fmt=s=>isFinite(s)?Math.floor(s/60)+':'+String(Math.floor(s%60)).padStart(2,'0'):'0:00';
+const say=t=>$('msg').textContent=t;
+function idle(){say(inFolder().length?'':open?'No songs in this folder yet. Upload here, or move a song from “All songs”.':'No songs yet. Tap “Upload songs”.')}
+function op(mode,fn){return new Promise((ok,no)=>{const t=db.transaction('s',mode),r=fn(t.objectStore('s'));t.oncomplete=()=>ok(r.result);t.onerror=t.onabort=()=>no(t.error)})}
+function render(){
+ drawFolders();
+ $('list').innerHTML='';
+ const q=$('q').value.toLowerCase();
+ inFolder().filter(s=>s.name.toLowerCase().includes(q)).forEach(s=>{
+  const li=document.createElement('li'),b=document.createElement('button'),d=document.createElement('button');
+  if(s===cur)li.className='cur';
+  b.className='t';b.textContent=s.name;b.onclick=()=>load(s);
+  d.textContent='Delete';
+  d.onclick=async()=>{
+   if(d.textContent==='Delete'){d.textContent='Sure?';return}
+   try{if(db&&s.id!=null)await op('readwrite',o=>o.delete(s.id))}catch(e){say('Could not delete. Try again.');return}
+   songs=songs.filter(x=>x!==s);
+   if(s===cur){a.pause();a.removeAttribute('src');cur=null;$('now').textContent='Choose a song';$('seek').value=0;$('cur').textContent=$('dur').textContent='0:00'}
+   render();idle();
+  };
+  const m=document.createElement('select');m.className=d.className='adm';m.setAttribute('aria-label','Song folder');
+  m.add(new Option('No folder',''));
+  folders.forEach(f=>m.add(new Option(f,f)));
+  m.value=s.folder||'';
+  m.onchange=async()=>{s.folder=m.value;await put(s);render();idle()};
+  li.append(b,m,d);$('list').append(li);
+ });
+}
+function load(s){
+ cur=s;if(url)URL.revokeObjectURL(url);
+ a.src=url=URL.createObjectURL(s.blob);
+ $('now').textContent=s.name;
+ a.play().catch(()=>say('This file cannot be played.'));
+ render();
+}
+function step(n){
+ const l=inFolder();
+ if(!l.length)return;
+ let i=l.indexOf(cur);
+ if($('shuf').ariaPressed==='true'&&l.length>1){let j;do j=Math.floor(Math.random()*l.length);while(j===i);i=j}
+ else i=i<0?0:(i+n+l.length)%l.length;
+ load(l[i]);
+}
+$('addf').onclick=()=>{
+ const n=$('fname').value.trim();
+ if(!n){say('Type a folder name first.');return}
+ if(!folders.includes(n)){folders.push(n);keep()}
+ open=n;$('fname').value='';render();idle();
+};
+$('delf').onclick=async()=>{
+ if($('delf').textContent!=='Sure?'){$('delf').textContent='Sure?';return}
+ const gone=open;open='';folders=folders.filter(f=>f!==gone);keep();
+ for(const s of songs)if(s.folder===gone){s.folder='';await put(s)}
+ $('delf').textContent='Delete folder';render();idle();
+};
+$('file').onchange=async e=>{
+ let failed=false;
+ for(const f of e.target.files){
+  const s={name:f.name.replace(/\.[^.]+$/,''),blob:f,folder:open};
+  try{s.id=await op('readwrite',o=>o.add({name:s.name,blob:f,folder:s.folder}))}catch(x){failed=true}
+  songs.push(s);
+ }
+ e.target.value='';render();idle();
+ if(failed)say('Some songs were not saved. You can play them now, but they will be gone when you close the app.');
+};
+$('play').onclick=()=>cur?(a.paused?a.play():a.pause()):step(1);
+$('next').onclick=()=>step(1);
+$('prev').onclick=()=>step(-1);
+for(const id of['shuf','rep'])$(id).onclick=e=>e.target.ariaPressed=String(e.target.ariaPressed!=='true');
+a.onplay=a.onpause=()=>{$('play').textContent=a.paused?'Play':'Pause';$('tape').classList.toggle('on',!a.paused)};
+a.ontimeupdate=()=>{$('seek').value=a.currentTime/a.duration*100||0;$('cur').textContent=fmt(a.currentTime);$('dur').textContent=fmt(a.duration)};
+a.onended=()=>$('rep').ariaPressed==='true'?a.play():step(1);
+$('seek').oninput=e=>{if(isFinite(a.duration))a.currentTime=e.target.value/100*a.duration};
+$('vol').oninput=e=>a.volume=e.target.value;
+$('q').oninput=render;
+(async()=>{
+ try{
+  db=await new Promise((ok,no)=>{const r=indexedDB.open('tugtugan',1);r.onupgradeneeded=()=>r.result.createObjectStore('s',{keyPath:'id',autoIncrement:true});r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error)});
+  songs=(await op('readonly',o=>o.getAll())).concat(songs);
+  songs.forEach(s=>{if(s.folder&&!folders.includes(s.folder))folders.push(s.folder)});
+  render();idle();
+ }catch(e){render();say('This browser cannot save songs. You can still upload and listen.')}
+})();
+</script>
+</body>
+</html>
