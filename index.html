@@ -4,8 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Tugtugan</title>
-<meta name="claude:search" content="Music player app where you upload your own audio files and play them. Songs are saved in your browser, with search, shuffle, repeat and delete. Cassette-style look, with folders, labels in English.">
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@400;700;800&display=swap">
+<link rel="stylesheet" href="https://googleapis.com">
+<script src="https://jsdelivr.net"></script>
 <style>
 :root{--bg:#e8eefc;--card:#fff;--ink:#17204a;--mute:#55608a;--hot:#d92d6b;--sun:#ffc83d;--line:#c8d2f0;color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
 @media(prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#10173a;--card:#1b2454;--ink:#eef1ff;--mute:#a9b3de;--hot:#ff6b9d;--line:#343f7a;color-scheme:dark}}
@@ -61,12 +61,22 @@ li select{max-width:8rem}
 <p id="msg" role="status"></p>
 </main>
 <script>
+const SUPABASE_URL = 'https://supabase.co';
+const SUPABASE_ANON_KEY = 'sb_publishable_afceMZgUmYYFbq0u2xn3-w_7wRx0IuJ';
+const sb = supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+
 const $=id=>document.getElementById(id),a=new Audio();
-let songs=[],cur=null,url=null,db=null,folders=[],open='';
-try{folders=JSON.parse(localStorage.getItem('tugtugan-folders'))||[]}catch(e){}
-const keep=()=>{try{localStorage.setItem('tugtugan-folders',JSON.stringify(folders))}catch(e){}};
+let songs=[],cur=null,folders=[],open='';
+
 const inFolder=()=>songs.filter(s=>!open||s.folder===open);
-async function put(s){if(db&&s.id!=null)try{await op('readwrite',o=>o.put({id:s.id,name:s.name,blob:s.blob,folder:s.folder}))}catch(e){say('The move was not saved.')}}
+const fmt=s=>isFinite(s)?Math.floor(s/60)+':'+String(Math.floor(s%60)).padStart(2,'0'):'0:00';
+const say=t=>$('msg').textContent=t;
+
+function syncFolders(){
+ const fromSongs=[...new Set(songs.map(s=>s.folder).filter(Boolean))];
+ fromSongs.forEach(f=>{if(!folders.includes(f))folders.push(f)});
+}
+
 function drawFolders(){
  $('folders').innerHTML='';
  for(const f of ['',...folders]){
@@ -77,71 +87,104 @@ function drawFolders(){
  }
  $('delf').hidden=!open;
 }
-const fmt=s=>isFinite(s)?Math.floor(s/60)+':'+String(Math.floor(s%60)).padStart(2,'0'):'0:00';
-const say=t=>$('msg').textContent=t;
-function idle(){say(inFolder().length?'':open?'No songs in this folder yet. Upload here, or move a song from “All songs”.':'No songs yet. Tap “Upload songs”.')}
-function op(mode,fn){return new Promise((ok,no)=>{const t=db.transaction('s',mode),r=fn(t.objectStore('s'));t.oncomplete=()=>ok(r.result);t.onerror=t.onabort=()=>no(t.error)})}
+
+function idle(){
+ say(inFolder().length?'':open?'No songs in this folder yet. Upload here, or move a song from “All songs”.':'No songs yet. Tap “Upload songs”.');
+}
+
 function render(){
  drawFolders();
  $('list').innerHTML='';
  const q=$('q').value.toLowerCase();
  inFolder().filter(s=>s.name.toLowerCase().includes(q)).forEach(s=>{
   const li=document.createElement('li'),b=document.createElement('button'),d=document.createElement('button');
-  if(s===cur)li.className='cur';
+  if(cur && s.id===cur.id)li.className='cur';
   b.className='t';b.textContent=s.name;b.onclick=()=>load(s);
   d.textContent='Delete';
   d.onclick=async()=>{
    if(d.textContent==='Delete'){d.textContent='Sure?';return}
-   try{if(db&&s.id!=null)await op('readwrite',o=>o.delete(s.id))}catch(e){say('Could not delete. Try again.');return}
-   songs=songs.filter(x=>x!==s);
-   if(s===cur){a.pause();a.removeAttribute('src');cur=null;$('now').textContent='Choose a song';$('seek').value=0;$('cur').textContent=$('dur').textContent='0:00'}
+   say('Deleting...');
+   const {error:stErr} = await sb.storage.from('songs').remove([s.file_path]);
+   const {error:dbErr} = await sb.from('songs').delete().eq('id', s.id);
+   if(stErr || dbErr){say('Could not delete. Try again.');return}
+   songs=songs.filter(x=>x.id!==s.id);
+   if(cur && s.id===cur.id){a.pause();a.removeAttribute('src');cur=null;$('now').textContent='Choose a song';$('seek').value=0;$('cur').textContent=$('dur').textContent='0:00'}
    render();idle();
   };
   const m=document.createElement('select');m.className=d.className='adm';m.setAttribute('aria-label','Song folder');
   m.add(new Option('No folder',''));
   folders.forEach(f=>m.add(new Option(f,f)));
   m.value=s.folder||'';
-  m.onchange=async()=>{s.folder=m.value;await put(s);render();idle()};
+  m.onchange=async()=>{
+   const newFolder = m.value;
+   const {error} = await sb.from('songs').update({folder: newFolder}).eq('id', s.id);
+   if(error){say('The move was not saved.');m.value=s.folder||'';return}
+   s.folder=newFolder;render();idle();
+  };
   li.append(b,m,d);$('list').append(li);
  });
 }
+
 function load(s){
- cur=s;if(url)URL.revokeObjectURL(url);
- a.src=url=URL.createObjectURL(s.blob);
+ cur=s;
+ a.src=s.public_url;
  $('now').textContent=s.name;
  a.play().catch(()=>say('This file cannot be played.'));
  render();
 }
+
 function step(n){
  const l=inFolder();
  if(!l.length)return;
- let i=l.indexOf(cur);
+ let i=l.findIndex(x=>cur && x.id===cur.id);
  if($('shuf').ariaPressed==='true'&&l.length>1){let j;do j=Math.floor(Math.random()*l.length);while(j===i);i=j}
  else i=i<0?0:(i+n+l.length)%l.length;
  load(l[i]);
 }
+
 $('addf').onclick=()=>{
  const n=$('fname').value.trim();
  if(!n){say('Type a folder name first.');return}
- if(!folders.includes(n)){folders.push(n);keep()}
+ if(!folders.includes(n))folders.push(n);
  open=n;$('fname').value='';render();idle();
 };
+
 $('delf').onclick=async()=>{
  if($('delf').textContent!=='Sure?'){$('delf').textContent='Sure?';return}
- const gone=open;open='';folders=folders.filter(f=>f!==gone);keep();
- for(const s of songs)if(s.folder===gone){s.folder='';await put(s)}
+ const gone=open;open='';folders=folders.filter(f=>f!==gone);
+ say('Updating folders...');
+ await sb.from('songs').update({folder:''}).eq('folder', gone);
+ for(const s of songs)if(s.folder===gone)s.folder='';
  $('delf').textContent='Delete folder';render();idle();
 };
+
 $('file').onchange=async e=>{
+ const files=[...e.target.files];
+ if(!files.length)return;
+ say('Uploading to cloud...');
  let failed=false;
- for(const f of e.target.files){
-  const s={name:f.name.replace(/\.[^.]+$/,''),blob:f,folder:open};
-  try{s.id=await op('readwrite',o=>o.add({name:s.name,blob:f,folder:s.folder}))}catch(x){failed=true}
-  songs.push(s);
+ for(const f of files){
+  const cleanName=f.name.replace(/\.[^.]+$/,'');
+  const ext=f.name.split('.').pop();
+  const filePath=`${Date.now()}_${Math.random().toString(36).slice(2,7)}.${ext}`;
+  
+  const {error:upErr} = await sb.storage.from('songs').upload(filePath, f);
+  if(upErr){failed=true;continue}
+  
+  const {data:urlData} = sb.storage.from('songs').getPublicUrl(filePath);
+  const {data:row, error:insErr} = await sb.from('songs').insert([{
+   name: cleanName,
+   folder: open,
+   file_path: filePath,
+   public_url: urlData.publicUrl
+  }]).select().single();
+  
+  if(insErr){failed=true}else{songs.push(row)}
  }
  e.target.value='';render();idle();
- if(failed)say('Some songs were not saved. You can play them now, but they will be gone when you close the app.');
+ if(failed)say('Some songs failed to upload. Check your Supabase bucket policies.');
 };
+
 $('play').onclick=()=>cur?(a.paused?a.play():a.pause()):step(1);
 $('next').onclick=()=>step(1);
 $('prev').onclick=()=>step(-1);
@@ -152,13 +195,14 @@ a.onended=()=>$('rep').ariaPressed==='true'?a.play():step(1);
 $('seek').oninput=e=>{if(isFinite(a.duration))a.currentTime=e.target.value/100*a.duration};
 $('vol').oninput=e=>a.volume=e.target.value;
 $('q').oninput=render;
+
 (async()=>{
- try{
-  db=await new Promise((ok,no)=>{const r=indexedDB.open('tugtugan',1);r.onupgradeneeded=()=>r.result.createObjectStore('s',{keyPath:'id',autoIncrement:true});r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error)});
-  songs=(await op('readonly',o=>o.getAll())).concat(songs);
-  songs.forEach(s=>{if(s.folder&&!folders.includes(s.folder))folders.push(s.folder)});
-  render();idle();
- }catch(e){render();say('This browser cannot save songs. You can still upload and listen.')}
+ say('Loading songs...');
+ const {data, error} = await sb.from('songs').select('*').order('created_at', {ascending: true});
+ if(error){say('Could not connect to Supabase. Check your URL and API key.');return}
+ songs = data || [];
+ syncFolders();
+ render();idle();
 })();
 </script>
 </body>
